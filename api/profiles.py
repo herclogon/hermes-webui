@@ -677,10 +677,34 @@ def _pop_cron_profile_context_depth() -> None:
     _tls.cron_profile_depth = max(0, depth - 1)
 
 
+def _home_owning_cron_job(job: dict):
+    """Return the only profile home whose cron/jobs.json contains this job id, else None."""
+    job_id = str((job or {}).get('id') or '').strip()
+    if not job_id:
+        return None
+    homes = [_DEFAULT_HERMES_HOME]
+    try:
+        homes += sorted(p for p in _profiles_root().iterdir()
+                        if p.is_dir() and _PROFILE_ID_RE.fullmatch(p.name))
+    except OSError:
+        pass
+    owners = []
+    for home in homes:
+        try:
+            data = json.loads((home / 'cron' / 'jobs.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        jobs = data.get('jobs') if isinstance(data, dict) else data
+        if any(isinstance(j, dict) and j.get('id') == job_id for j in jobs or []):
+            owners.append(home)
+    return owners[0] if len(owners) == 1 else None
+
+
 def _home_for_scheduled_cron_job(job: dict) -> Path:
     """Resolve the profile home an auto-fired scheduler job should execute in.
 
-    Legacy jobs with no profile keep the scheduler's server-default profile.
+    Jobs with no profile field (e.g. created by ``hermes -p NAME cron create``) run in the
+    profile whose cron/jobs.json holds their id; otherwise the server-default profile.
     Jobs pinned to a named profile execute under that profile's HERMES_HOME, so
     an in-process WebUI scheduler thread does not leak process-global config or
     .env into the agent run. If a profile was deleted after the job was saved,
@@ -696,7 +720,8 @@ def _home_for_scheduled_cron_job(job: dict) -> Path:
             )
         return get_active_hermes_home()
     if not raw:
-        return get_active_hermes_home()
+        owner = _home_owning_cron_job(job)
+        return owner if owner is not None else get_active_hermes_home()
     if _is_root_profile(raw):
         return _DEFAULT_HERMES_HOME
     if not _PROFILE_ID_RE.fullmatch(raw):
