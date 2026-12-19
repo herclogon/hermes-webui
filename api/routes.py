@@ -20738,6 +20738,16 @@ def handle_post(handler, parsed) -> bool:
         return bad(handler, f"unknown scope: {scope}", status=400)
 
     # ── Providers (POST) ──
+    if parsed.path == "/api/providers/custom":
+        from api.custom_provider import create_custom_provider
+        try:
+            return j(handler, create_custom_provider(body))
+        except ValueError as exc:
+            return bad(handler, str(exc), status=400)
+        except Exception:
+            # Do not disclose config contents, credentials or filesystem details.
+            return bad(handler, "Unable to save custom provider", status=500)
+
     if parsed.path == "/api/providers":
         provider_id = (body.get("provider") or "").strip().lower()
         api_key = body.get("api_key")

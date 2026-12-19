@@ -12067,8 +12067,9 @@ async function loadProvidersPanel(){
       list.appendChild(quotaCard);
       renderProviderCostChart(quotaCard); // async, fire-and-forget
     }
+    list.appendChild(_buildCustomProviderForm());
     if(providers.length===0){
-      list.style.display='none';
+      list.style.display='';
       if(empty) empty.style.display='';
       return;
     }
@@ -14834,4 +14835,62 @@ function updateNotificationPermissionStatus(){
     btn.setAttribute('aria-disabled', granted?'true':'false');
   }
   if(btnWrap) btnWrap.title=label;
+}
+
+// Appended to the pinned upstream panels.js; uses its authenticated/CSRF API helper.
+function _buildCustomProviderForm(){
+  const card=document.createElement('details');
+  card.className='provider-card';
+  card.id='customProviderForm';
+  card.style.padding='16px';
+  card.innerHTML=`<summary style="cursor:pointer;font-weight:600">Add custom provider</summary>
+    <form style="display:grid;gap:12px;margin-top:16px">
+      <p style="margin:0;color:var(--muted)">Add an OpenAI-compatible endpoint. This does not change your default model.</p>
+      <label>Provider name<input name="name" required maxlength="64" placeholder="CLIProxyAPI" autocomplete="off" style="display:block;width:100%"></label>
+      <label>API base URL<input name="base_url" type="url" required placeholder="https://cliproxyapi.dev.hsdesign.ru/v1" autocomplete="off" style="display:block;width:100%"></label>
+      <label>Client API key<input name="api_key" type="password" required autocomplete="new-password" spellcheck="false" style="display:block;width:100%"></label>
+      <label>API mode<select name="api_mode" style="display:block;width:100%"><option value="chat_completions">Chat Completions (standard OpenAI-compatible)</option><option value="responses">Responses API</option></select></label>
+      <label>Model IDs (optional, one per line)<textarea name="models" rows="3" placeholder="Test connection to load models, or enter exact model IDs" style="display:block;width:100%"></textarea></label>
+      <div style="display:flex;gap:8px"><button type="button" data-action="test">Test connection & load models</button><button type="submit">Save provider</button></div>
+      <p role="status" aria-live="polite" style="margin:0"></p>
+    </form>`;
+  const form=card.querySelector('form');
+  const status=card.querySelector('[role="status"]');
+  const test=card.querySelector('[data-action="test"]');
+  const save=card.querySelector('[type="submit"]');
+  const field=name=>form.elements.namedItem(name);
+  const busy=value=>{test.disabled=value;save.disabled=value;};
+  test.addEventListener('click',async()=>{
+    if(!field('base_url').reportValidity()||!field('api_key').reportValidity()) return;
+    busy(true);
+    status.textContent='Testing connection…';
+    try{
+      const result=await api('/api/onboarding/probe',{method:'POST',body:JSON.stringify({
+        provider:'custom',base_url:field('base_url').value.trim(),api_key:field('api_key').value.trim()
+      })});
+      if(!result||!result.ok){status.textContent='Connection test failed. Check the URL, key and network access.';return;}
+      const models=(result.models||[]).map(m=>typeof m==='string'?m:m.id).filter(Boolean);
+      field('models').value=models.slice(0,100).join('\n');
+      status.textContent=`Connected. ${models.length} model(s) available; ${Math.min(models.length,100)} listed for saving.`;
+    }catch(_){status.textContent='Connection test failed. Check the URL, key and network access.';}
+    finally{busy(false);}
+  });
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(!form.reportValidity()) return;
+    busy(true);
+    status.textContent='Saving…';
+    try{
+      const payload={};
+      for(const name of ['name','base_url','api_key','api_mode','models']) payload[name]=field(name).value.trim();
+      const result=await api('/api/providers/custom',{method:'POST',body:JSON.stringify(payload)});
+      if(!result||!result.ok){status.textContent=result&&result.error||'Unable to save provider.';return;}
+      field('api_key').value='';
+      _refreshModelDropdownsAfterProviderChange();
+      await loadProvidersPanel();
+      showToast('Custom provider saved. Select it in the chat model picker.');
+    }catch(_){status.textContent='Unable to save provider. Check the name and URL; duplicate names are not allowed.';}
+    finally{busy(false);}
+  });
+  return card;
 }
